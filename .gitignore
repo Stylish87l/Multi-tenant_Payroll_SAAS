@@ -4,6 +4,7 @@
 # Protects your JWT keys and Database URLs
 .env
 .env.local
+.env.backfill
 .env.development.local
 .env.test.local
 .env.production.local
@@ -79,4 +80,7 @@ __snapshots__/
 *.db
 *.postgresql
 dump.rdb
-.aider*
+.aider*logs/
+backend/logs/
+backend/*audit.json
+*audit.json
