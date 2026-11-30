@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://usepaylio-backend.onrender.com/api/:path*"
+    },
+    {
+      "source": "/graphql",
+      "destination": "https://usepaylio-backend.onrender.com/graphql"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
