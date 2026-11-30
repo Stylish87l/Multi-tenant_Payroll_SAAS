@@ -15,7 +15,7 @@ const WS_URL = import.meta.env.VITE_GRAPHQL_WS_URL;
 if (!HTTP_URL) throw new Error('VITE_GRAPHQL_API_URL is not defined for local development');
 
 /** REST base derived from the GraphQL URL (e.g. https://api.example.com). */
-export const REST_BASE = HTTP_URL.replace(/\\/graphql\\/?$/, '');
+export const REST_BASE = HTTP_URL === '/graphql' ? '' : HTTP_URL.replace(/\/graphql\/?$/, '');
 
 export const TOKEN_KEY = 'token';
 export const USER_KEY = 'user';
