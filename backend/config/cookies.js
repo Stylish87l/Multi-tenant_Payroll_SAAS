@@ -22,7 +22,7 @@ if (configuredSameSite && !validSameSiteValues.has(configuredSameSite)) {
   throw new Error('REFRESH_COOKIE_SAME_SITE must be one of: lax, strict, none.');
 }
 
-const REFRESH_COOKIE_SAME_SITE = configuredSameSite || (
+export const REFRESH_COOKIE_SAME_SITE = configuredSameSite || (
   process.env.NODE_ENV === 'production' ? 'none' : 'lax'
 );
 
