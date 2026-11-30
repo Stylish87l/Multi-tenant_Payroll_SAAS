@@ -6,16 +6,14 @@ import { GraphQLWsLink } from '@apollo/client/link/subscriptions';
 import { createClient } from 'graphql-ws';
 import { getMainDefinition } from '@apollo/client/utilities';
 
-// Production HTTP/REST traffic uses the Vercel same-origin rewrites. This keeps
-// refresh and CSRF cookies first-party in browsers with strict third-party-cookie
-// protections. Local development continues to use the configured backend URL.
+// Production HTTP/REST requests use Vercel's same-origin rewrites so refresh cookies remain first-party.
 const HTTP_URL = import.meta.env.PROD ? '/graphql' : import.meta.env.VITE_GRAPHQL_API_URL;
 const WS_URL = import.meta.env.VITE_GRAPHQL_WS_URL;
 
-if (!HTTP_URL) throw new Error('VITE_GRAPHQL_API_URL is not defined for local development');
+if (!HTTP_URL) throw new Error('VITE_GRAPHQL_API_URL is not defined');
 
 /** REST base derived from the GraphQL URL (e.g. https://api.example.com). */
-export const REST_BASE = HTTP_URL === '/graphql' ? '' : HTTP_URL.replace(/\/graphql\/?$/, '');
+export const REST_BASE = HTTP_URL.replace(/\/graphql\/?$/, '');
 
 export const TOKEN_KEY = 'token';
 export const USER_KEY = 'user';
@@ -217,7 +215,9 @@ export const client = new ApolloClient({
   defaultOptions: {
     watchQuery: { fetchPolicy: 'cache-and-network', errorPolicy: 'all' },
     query: { fetchPolicy: 'network-only', errorPolicy: 'all' },
-    // A failed mutation must reject so callers' catch blocks can roll back UI state.
+    // FIXED: was errorPolicy 'all', which makes a FAILED mutation resolve normally. Employees.jsx closed
+    // the modal as if it had saved, Settings never rolled back, and Login always showed "Login failed".
+    // 'none' makes failed mutations reject so every catch block actually runs.
     mutate: { errorPolicy: 'none' },
   },
   devtools: { enabled: import.meta.env.DEV },
