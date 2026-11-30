@@ -8,7 +8,7 @@ import prisma from '../config/db.js';
 import logger from '../config/logger.js';
 import authMiddleware from '../middleware/auth.js';
 import { signAccessToken, signRefreshToken, verifyRefreshToken, computeExpiryDate } from '../utils/authTokens.js';
-import { REFRESH_COOKIE_NAME, getRefreshCookieOptions, getClearCookieOptions } from '../config/cookies.js';
+import { REFRESH_COOKIE_NAME, REFRESH_COOKIE_SAME_SITE, getRefreshCookieOptions, getClearCookieOptions } from '../config/cookies.js';
 import { passwordSchema } from '../schemas/authSchema.js';
 import { sendPasswordResetEmail } from '../services/emailService.js';
 import { decryptSensitiveValue, encryptSensitiveValue } from '../services/employeePiiEncryption.js';
@@ -122,7 +122,7 @@ const isValidCsrfToken = (token) => {
 const csrfCookieOptions = () => ({
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
-  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  sameSite: REFRESH_COOKIE_SAME_SITE,
   path: '/api/auth',
   maxAge: CSRF_TTL_MS,
 });
