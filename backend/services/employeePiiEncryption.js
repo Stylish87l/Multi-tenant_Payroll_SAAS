@@ -169,7 +169,10 @@ const encryptMany = (data, options) => Array.isArray(data)
 
 const encryptNestedEmployeeWhere = (value, relationKey = null) => {
   if (Array.isArray(value)) return value.map((entry) => encryptNestedEmployeeWhere(entry));
-  if (!value || typeof value !== 'object') return value;
+  // Prisma DateTime filters contain Date instances. Treat scalar objects as leaves;
+  // recursively copying them turns Date values into {}, which breaks adapter filters.
+  if (!value || typeof value !== 'object' || value instanceof Date || Buffer.isBuffer(value)
+    || typeof value.toFixed === 'function') return value;
   if (relationKey === 'employee' || relationKey === 'employees') {
     const next = { ...value };
     const relationOperators = ['is', 'isNot', 'some', 'none', 'every'];

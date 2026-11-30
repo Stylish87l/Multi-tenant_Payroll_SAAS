@@ -185,6 +185,29 @@ describe('employee PII encryption', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it('preserves DateTime filters on non-Employee models such as refresh-token cleanup', async () => {
+    const extension = createEmployeePiiEncryptionExtension();
+    const query = jest.fn(async () => ({ count: 0 }));
+    const expiredBefore = new Date('2026-11-29T00:00:00.000Z');
+    const revokedBefore = new Date('2026-11-23T00:00:00.000Z');
+    const args = {
+      where: {
+        OR: [
+          { expiresAt: { lt: expiredBefore } },
+          { revokedAt: { lt: revokedBefore } },
+        ],
+      },
+    };
+
+    await extension.query.$allModels.$allOperations({
+      model: 'RefreshToken', operation: 'deleteMany', args, query,
+    });
+
+    const forwardedWhere = query.mock.calls[0][0].where;
+    expect(forwardedWhere.OR[0].expiresAt.lt).toBe(expiredBefore);
+    expect(forwardedWhere.OR[1].revokedAt.lt).toBe(revokedBefore);
+  });
+
   it('validates that encryption and blind-index keys are configured separately', () => {
     expect(validateEmployeePiiEncryptionConfig()).toBe(true);
     delete process.env.DATA_ENCRYPTION_INDEX_KEY;
