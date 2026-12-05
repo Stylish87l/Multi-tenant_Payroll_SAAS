@@ -2,7 +2,6 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import http from 'http';
 import { randomUUID } from 'crypto';
@@ -15,7 +14,7 @@ import { makeExecutableSchema } from '@graphql-tools/schema';
 import { useServer } from 'graphql-ws/use/ws';
 import depthLimit from 'graphql-depth-limit';
 
-import prisma, { disconnectDb } from './config/db.js';
+import prisma, { assertDataEncryptionReady, disconnectDb } from './config/db.js';
 import logger from './config/logger.js';
 import authMiddleware from './middleware/auth.js';
 import authMiddlewareGraphQL from './middleware/authMiddlewareGraphQL.js';
@@ -33,6 +32,10 @@ import payslipRoutes from './routes/payslips.js';
 import tenantRoutes from './routes/tenants.js';
 import tenantBrandingRoutes from './routes/tenantBranding.js';
 import notificationRoutes from './routes/notificationRoutes.js';
+import payrollReviewRoutes from './routes/payrollReviewRoutes.js';
+import askPaylioRoutes from './routes/askPaylioRoutes.js';
+import complianceRoutes from './routes/complianceRoutes.js';
+import complianceAccessRoutes from './routes/complianceAccessRoutes.js';
 import webhookRoutes from './routes/webhooks.js';
 import typeDefs from './graphql/typeDefs.js';
 import resolvers from './graphql/resolvers.js';
@@ -86,9 +89,8 @@ app.get('/health', async (req, res) => {
   }
 });
 
-app.use(cookieParser());
 
-// Capture the raw body for webhook signature verification (HMAC is over the exact bytes sent).
+// Capture the raw body for Paystack's documented webhook HMAC verification.
 app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
 app.use(helmet({
@@ -155,6 +157,10 @@ app.use('/api/employees', authMiddleware, employeeRoutes);
 app.use('/api/reports', authMiddleware, reportRoutes);
 app.use('/api/payslips', authMiddleware, payslipRoutes);
 app.use('/api/tenants', authMiddleware, tenantRoutes);
+app.use('/api/companies/:companyId/payroll-reviews', authMiddleware, payrollReviewRoutes);
+app.use('/api/companies/:companyId/ask-paylio', authMiddleware, askPaylioRoutes);
+app.use('/api/companies/:companyId/compliance', authMiddleware, complianceRoutes);
+app.use('/api/compliance-access', authMiddleware, complianceAccessRoutes);
 app.use('/api/companies', authMiddleware, tenantBrandingRoutes);
 app.use('/api/notifications', authMiddleware, notificationRoutes);
 // FIXED: users router was mounted behind authMiddleware, so POST /accept-invite (public by design)
@@ -243,6 +249,7 @@ const startMaintenance = () => {
 
 (async () => {
   try {
+    if (process.env.NODE_ENV === 'production') await assertDataEncryptionReady();
     await apolloServer.start();
 
     app.use(

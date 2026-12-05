@@ -6,7 +6,8 @@ import { GraphQLWsLink } from '@apollo/client/link/subscriptions';
 import { createClient } from 'graphql-ws';
 import { getMainDefinition } from '@apollo/client/utilities';
 
-const HTTP_URL = import.meta.env.VITE_GRAPHQL_API_URL;
+// Production HTTP/REST requests use Vercel's same-origin rewrites so refresh cookies remain first-party.
+const HTTP_URL = import.meta.env.PROD ? '/graphql' : import.meta.env.VITE_GRAPHQL_API_URL;
 const WS_URL = import.meta.env.VITE_GRAPHQL_WS_URL;
 
 if (!HTTP_URL) throw new Error('VITE_GRAPHQL_API_URL is not defined');

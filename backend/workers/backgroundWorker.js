@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
-import prisma, { disconnectDb } from '../config/db.js';
+import prisma, { assertDataEncryptionReady, disconnectDb } from '../config/db.js';
 import logger from '../config/logger.js';
 import { dispatchNotification } from '../services/notificationService.js';
-import { enqueueEmployeeReconciliation } from '../services/backgroundJobService.js';
+import { enqueueEmployeeReconciliation, enqueueComplianceWatcherScan } from '../services/backgroundJobService.js';
+import { scanOfficialComplianceSources } from '../services/complianceWatcherService.js';
 import { reconcileEmployeeAccountLinks } from '../services/employeeIdentityService.js';
+import { reconcileHubtelPayout } from '../services/paymentServices.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const MAX_ATTEMPTS = 8;
@@ -54,6 +56,18 @@ const processJob = async (job) => {
       if (latest?.status === 'FAILED') throw new Error('Notification delivery failed; retry scheduled');
       return;
     }
+    case 'HUBTEL_PAYOUT_RECONCILIATION': {
+      const { payrollItemId, reference } = job.payload || {};
+      if (!payrollItemId || !reference) throw new Error('Hubtel payout reconciliation job is missing its payout identifiers.');
+      const result = await reconcileHubtelPayout({ payrollItemId, reference });
+      logger.info('Hubtel payout reconciliation completed', { jobId: job.id, ...result });
+      return;
+    }
+    case 'COMPLIANCE_WATCHER_SCAN': {
+      const summary = await scanOfficialComplianceSources();
+      logger.info('Official compliance source scan completed', { jobId: job.id, ...summary });
+      return;
+    }
     case 'EMPLOYEE_ACCOUNT_RECONCILIATION': {
       const summary = await prisma.$transaction((tx) =>
         reconcileEmployeeAccountLinks(tx, { companyId: job.payload?.companyId })
@@ -88,10 +102,13 @@ const failJob = async (job, error) => {
 };
 
 const run = async () => {
+  if (process.env.NODE_ENV === 'production') await assertDataEncryptionReady();
   await enqueueEmployeeReconciliation();
   logger.info('Paylio background worker started');
   let lastReconcileHour = new Date().toISOString().slice(0, 13);
   let lastHealthReport = 0;
+  let lastImportPreviewCleanup = 0;
+  let lastComplianceBucket = null;
   while (!shuttingDown) {
     try {
       if (Date.now() - lastHealthReport >= 5 * 60 * 1000) {
@@ -101,6 +118,20 @@ const run = async () => {
         if (health.failed > 0 || health.pending > 50) logger.warn('Background job queue requires attention', health);
         else logger.info('Background job queue health', health);
         lastHealthReport = Date.now();
+      }
+      if (Date.now() - lastImportPreviewCleanup >= 5 * 60 * 1000) {
+        const expired = await prisma.employeeImportPreview.deleteMany({
+          where: { status: 'PREVIEWED', expiresAt: { lt: new Date() } },
+        });
+        if (expired.count > 0) {
+          logger.info('Expired encrypted employee import previews purged', { count: expired.count });
+        }
+        lastImportPreviewCleanup = Date.now();
+      }
+      const complianceBucket = Math.floor(Date.now() / (6 * 60 * 60 * 1000));
+      if (complianceBucket !== lastComplianceBucket) {
+        await enqueueComplianceWatcherScan();
+        lastComplianceBucket = complianceBucket;
       }
       const hour = new Date().toISOString().slice(0, 13);
       if (hour !== lastReconcileHour) {

@@ -16,10 +16,15 @@ import UpdateBanner from './components/UpdateBanner';
 
 const Login = lazy(() => import('./pages/Login'));
 const AcceptInvite = lazy(() => import('./pages/AcceptInvite'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Employees = lazy(() => import('./pages/Employees'));
+const EmployeeImport = lazy(() => import('./pages/EmployeeImport'));
 const Payroll = lazy(() => import('./pages/Payroll'));
 const Reports = lazy(() => import('./pages/Reports'));
+const AskPaylio = lazy(() => import('./pages/AskPaylio'));
+const ComplianceCenter = lazy(() => import('./pages/ComplianceCenter'));
 const MyPayslips = lazy(() => import('./pages/MyPayslips'));
 const Branding = lazy(() => import('./pages/Branding'));
 const UserManagement = lazy(() => import('./pages/UserManagement'));
@@ -58,7 +63,7 @@ const RoleRoute = ({ basePath, children }) => {
   const { user } = useAuth();
   const menuItem = sidebarMenuItems.find((item) => item.path === basePath);
   if (!menuItem || !Array.isArray(menuItem.roles)) return children;
-  if (!user?.role || !menuItem.roles.includes(user.role)) return <Navigate to="/dashboard" replace />;
+  if (!user?.role || !menuItem.roles.includes(user.role)) return <Navigate to={user?.role === 'COMPLIANCE_SPECIALIST' ? '/compliance' : '/dashboard'} replace />;
   return children;
 };
 RoleRoute.propTypes = { basePath: PropTypes.string.isRequired, children: PropTypes.node.isRequired };
@@ -66,8 +71,11 @@ RoleRoute.propTypes = { basePath: PropTypes.string.isRequired, children: PropTyp
 const protectedRoutes = [
   { path: '/dashboard', basePath: '/dashboard', element: <Dashboard /> },
   { path: '/employees/*', basePath: '/employees', element: <Employees /> },
+  { path: '/employee-import/*', basePath: '/employee-import', element: <EmployeeImport /> },
   { path: '/payroll/*', basePath: '/payroll', element: <Payroll /> },
   { path: '/reports/*', basePath: '/reports', element: <Reports /> },
+  { path: '/ask-paylio/*', basePath: '/ask-paylio', element: <AskPaylio /> },
+  { path: '/compliance/*', basePath: '/compliance', element: <ComplianceCenter /> },
   { path: '/payslips/*', basePath: '/payslips', element: <MyPayslips /> },
   { path: '/branding/*', basePath: '/branding', element: <Branding /> },
   { path: '/users/*', basePath: '/users', element: <UserManagement /> },
@@ -82,6 +90,8 @@ function AppRoutes() {
         <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
         {/* Public: invitees have no session. The invite email links here. */}
         <Route path="/accept-invite" element={<AcceptInvite />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
         {protectedRoutes.map((r) => (

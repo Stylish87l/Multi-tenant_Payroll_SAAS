@@ -265,7 +265,7 @@ const typeDefs = gql`
     pendingNotifications(userId: ID): Int
 
     payrollRuns(companyId: ID, page: Int, limit: Int, after: String): PayrollRunConnection!
-    payrollRun(id: ID!): PayrollRun
+    payrollRun(id: ID!, companyId: ID): PayrollRun
     notifications(page: Int, limit: Int): [Notification!]!
     """ADMIN / SUPER_ADMIN only. Tenant-scoped."""
     auditLogs(companyId: ID, page: Int, limit: Int): [AuditLog!]!
@@ -275,12 +275,12 @@ const typeDefs = gql`
 
   type Mutation {
     register(email: String!, password: String!, name: String!, companyName: String!): AuthPayload!
-    login(email: String!, password: String!): AuthPayload!
+    login(email: String!, password: String!, twoFactorCode: String): AuthPayload!
     createEmployee(input: EmployeeInput!): Employee!
     updateEmployee(id: ID!, input: UpdateEmployeeInput!): Employee!
     runPayroll(month: String!, companyId: ID): PayrollRun!
     """DRAFT -> FINALIZED. Rejects runs that are not DRAFT."""
-    finalizePayroll(runId: ID!): PayrollRun!
+    finalizePayroll(runId: ID!, overrideReason: String): PayrollRun!
     """Deletes a DRAFT run (and its items) so the month can be re-run. FINALIZED runs cannot be discarded."""
     discardPayrollDraft(runId: ID!): Boolean!
     sendNotification(input: NotificationInput!): Notification!

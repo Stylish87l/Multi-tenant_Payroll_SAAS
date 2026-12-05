@@ -7,6 +7,9 @@ import { signAccessToken, signRefreshToken, computeExpiryDate } from '../utils/a
 import { REFRESH_COOKIE_NAME, getRefreshCookieOptions } from '../config/cookies.js';
 import { processPayout as processPayoutService } from '../services/paymentServices.js';
 import { createDraftPayrollRun } from '../services/payrollService.js';
+import { getPayrollReviewInputFingerprint } from '../services/payrollAnomalyService.js';
+import { assertPayrollReviewGate } from '../services/payrollFinalizationGate.js';
+import { verifyUserTwoFactorCode } from '../services/twoFactorService.js';
 import { createNotification } from '../services/notificationService.js';
 import { writeAudit, writeAuditSafe, actorFromCtx } from '../services/auditService.js';
 import { findEmployeeLoginUserId } from '../services/employeeIdentityService.js';
@@ -216,10 +219,10 @@ const resolvers = {
       if (!PAYROLL_FINANCE_ROLES.includes(ctx.userRole)) return [];
 
       const tenantId = resolveTenant(ctx, argId);
-      if (!tenantId && ctx.userRole !== 'SUPER_ADMIN') throw forbidden('No company context');
+      if (!tenantId) throw forbidden('Select a company before viewing payroll runs.');
 
       return prisma.payrollRun.findMany({
-        where: tenantId ? { companyId: tenantId } : {},
+        where: { companyId: tenantId, deletedAt: null },
         take: Math.min(Math.max(Number(limit) || 5, 1), 50),
         orderBy: { createdAt: 'desc' },
       });
@@ -236,10 +239,10 @@ const resolvers = {
       requireRole(ctx, PAYROLL_FINANCE_ROLES, 'view payroll runs');
 
       const tenantId = resolveTenant(ctx, argId);
-      if (!tenantId && ctx.userRole !== 'SUPER_ADMIN') throw forbidden('No company context');
+      if (!tenantId) throw forbidden('Select a company before viewing payroll runs.');
 
       const p = paginate(page, limit);
-      const where = tenantId ? { companyId: tenantId } : {};
+      const where = { companyId: tenantId, deletedAt: null };
       const [items, total] = await Promise.all([
         prisma.payrollRun.findMany({ where, skip: p.skip, take: p.take, orderBy: { createdAt: 'desc' } }),
         prisma.payrollRun.count({ where }),
@@ -247,10 +250,12 @@ const resolvers = {
       return { items, total, page: p.page, limit: p.take, pageInfo: pageInfo(p, items, total) };
     },
 
-    payrollRun: async (_, { id }, ctx) => {
+    payrollRun: async (_, { id, companyId: argCompanyId }, ctx) => {
       requireRole(ctx, PAYROLL_FINANCE_ROLES, 'view payroll run details');
+      const tenantId = ctx.userRole === 'SUPER_ADMIN' ? argCompanyId : ctx.companyId;
+      if (!tenantId) throw forbidden('Select a company before viewing payroll run details.');
       const run = await prisma.payrollRun.findFirst({
-        where: ctx.userRole === 'SUPER_ADMIN' ? { id } : { id, companyId: ctx.companyId },
+        where: { id, companyId: tenantId, deletedAt: null },
         include: { items: { include: { employee: true } } },
       });
       if (!run) throw notFound('Payroll run not found or access denied');
@@ -346,7 +351,7 @@ const resolvers = {
       }
     },
 
-    login: async (_, { email, password }, ctx) => {
+    login: async (_, { email, password, twoFactorCode }, ctx) => {
       const normalizedEmail = String(email || '').toLowerCase().trim();
       const invalid = () => new AppError('Invalid email or password', { status: 401, code: 'UNAUTHENTICATED_LOGIN' });
 
@@ -366,6 +371,36 @@ const resolvers = {
       }
       if (user.status !== 'ACTIVE') {
         throw new AppError(user.status === 'PENDING' ? 'Please accept your invitation first' : 'Account is suspended', { status: 403, code: 'FORBIDDEN' });
+      }
+
+      if (user.twoFactorEnabled) {
+        if (typeof twoFactorCode !== 'string' || !twoFactorCode.trim()) {
+          throw new AppError('Enter your authenticator or recovery code to continue.', { status: 401, code: 'TWO_FACTOR_REQUIRED' });
+        }
+        const verification = await prisma.$transaction(async (tx) => {
+          const result = await verifyUserTwoFactorCode({ tx, user, code: twoFactorCode });
+          if (result.valid && result.method === 'recovery_code') {
+            await tx.auditLog.create({
+              data: {
+                userId: user.id,
+                companyId: user.companyId,
+                action: 'TWO_FACTOR_RECOVERY_CODE_USED',
+                details: { method: 'recovery_code', source: 'login' },
+                ipAddress: ctx.req?.ip || null,
+                userAgent: ctx.req?.get?.('User-Agent') || null,
+                resourceType: 'User',
+                resourceId: user.id,
+                performedBy: 'user',
+              },
+            });
+          }
+          return result;
+        });
+        if (!verification.valid) {
+          recordFailure(normalizedEmail);
+          logger.warn('Login failed: invalid two-factor code', { ip: ctx.req?.ip });
+          throw new AppError('The authenticator or recovery code is invalid or already used.', { status: 401, code: 'INVALID_TWO_FACTOR_CODE' });
+        }
       }
 
       clearFailures(normalizedEmail);
@@ -470,16 +505,35 @@ const resolvers = {
       return run;
     },
 
-    finalizePayroll: async (_, { runId }, ctx) => {
+    finalizePayroll: async (_, { runId, overrideReason }, ctx) => {
       requireRole(ctx, ['SUPER_ADMIN', 'ADMIN'], 'finalize payroll');
-
       const run = await prisma.payrollRun.findFirst({
         where: ctx.userRole === 'SUPER_ADMIN' ? { id: runId, deletedAt: null } : { id: runId, companyId: ctx.companyId, deletedAt: null },
       });
       if (!run) throw notFound('Payroll run not found');
-
-      // FIXED: no status guard - cancelled or already-finalized runs could be "finalized" again.
       const updated = await prisma.$transaction(async (tx) => {
+        const latestReview = await tx.payrollReview.findFirst({
+          where: { companyId: run.companyId, payrollRunId: runId },
+          orderBy: { createdAt: 'desc' },
+          include: { findings: { select: { id: true, severity: true, status: true } } },
+        });
+        const currentFingerprint = await getPayrollReviewInputFingerprint({ companyId: run.companyId, payrollRunId: runId, client: tx });
+        const { blockingFindings, normalizedOverrideReason } = assertPayrollReviewGate({
+          review: latestReview, currentFingerprint, overrideReason,
+        });
+        if (blockingFindings.length) {
+          await writeAudit(tx, {
+            actor: actorFromCtx(ctx), companyId: run.companyId,
+            action: 'PAYROLL_FINALIZATION_REVIEW_OVERRIDE', resourceType: 'PayrollRun', resourceId: runId,
+            details: {
+              runId, reviewId: latestReview.id,
+              unresolvedFindingIds: blockingFindings.map((finding) => finding.id),
+              unresolvedCriticalCount: blockingFindings.filter((finding) => finding.severity === 'CRITICAL').length,
+              unresolvedHighCount: blockingFindings.filter((finding) => finding.severity === 'HIGH').length,
+              reason: normalizedOverrideReason,
+            },
+          });
+        }
         const result = await tx.payrollRun.updateMany({
           where: { id: runId, status: 'DRAFT', deletedAt: null },
           data: { status: 'FINALIZED', processedAt: new Date() },
@@ -487,11 +541,11 @@ const resolvers = {
         if (result.count !== 1) throw conflict(`Only DRAFT payroll runs can be finalized (this run is ${run.status}).`);
         await writeAudit(tx, {
           actor: actorFromCtx(ctx), companyId: run.companyId, action: 'PAYROLL_RUN_FINALIZED',
-          resourceType: 'PayrollRun', resourceId: runId, details: { runId, month: run.month },
+          resourceType: 'PayrollRun', resourceId: runId,
+          details: { runId, month: run.month, copilotReviewId: latestReview.id, reviewOverrideUsed: blockingFindings.length > 0 },
         });
         return tx.payrollRun.findUnique({ where: { id: runId } });
-      });
-
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
       pubsub.publish('PAYROLL_UPDATED', { payrollUpdated: updated });
       return updated;
     },

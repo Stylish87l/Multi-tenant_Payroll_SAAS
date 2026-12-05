@@ -8,8 +8,8 @@ import { EMPLOYEE_CORE_FIELDS, EMPLOYEE_FINANCIAL_FIELDS, EMPLOYEE_RELIEF_FIELDS
  * apolloClient.js's doRefresh() is the only supported client entry point.
  */
 export const LOGIN_MUTATION = gql`
-  mutation Login($email: String!, $password: String!) {
-    login(email: $email, password: $password) {
+  mutation Login($email: String!, $password: String!, $twoFactorCode: String) {
+    login(email: $email, password: $password, twoFactorCode: $twoFactorCode) {
       accessToken
       companyId
       user {
@@ -78,8 +78,8 @@ export const RUN_PAYROLL = gql`
 `;
 
 export const FINALIZE_PAYROLL = gql`
-  mutation FinalizePayroll($runId: ID!) {
-    finalizePayroll(runId: $runId) {
+  mutation FinalizePayroll($runId: ID!, $overrideReason: String) {
+    finalizePayroll(runId: $runId, overrideReason: $overrideReason) {
       id
       month
       status
